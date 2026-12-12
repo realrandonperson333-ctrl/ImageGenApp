@@ -1,5 +1,8 @@
 # Mijn Image Generator (Blazor)
 
+[![Made with pollinations.ai](https://raw.githubusercontent.com/pollinations/pollinations/main/packages/ui/src/brand/badge-made-with.svg)](https://pollinations.ai/?ref=badge)
+
+
 Een eigen app die plaatjes maakt via een online AI-dienst. Het zware werk gebeurt op hun servers,
 dus je laptop hoeft niet krachtig te zijn. Gemaakte afbeeldingen worden opgeslagen in
 `wwwroot/generated` en verschijnen in de galerij.
