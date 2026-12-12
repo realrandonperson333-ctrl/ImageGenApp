@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ImageGenApp – AI image generator</title>
+<meta name="description" content="Text-to-image and image-to-image in your browser, powered by Pollinations. Sign in and pay with your own Pollen." />
+
+<!-- Pollinations Connect: visitors sign in and pay with their own Pollen -->
+<script defer src="https://cdn.jsdelivr.net/npm/@pollinations/ui@0.1.0-alpha.20/dist/connect.js"></script>
+
+<style>
+  :root {
+    --bg: #0f1115; --panel: #181b22; --border: #2a2f3a; --text: #e8eaf0;
+    --muted: #9aa3b2; --accent: #7c5cff; --accent-hover: #6a4be8; --danger: #e5484d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe UI", system-ui, sans-serif; }
+  .container { max-width: 960px; margin: 0 auto; padding: 28px 20px 64px; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+  h1 { margin: 0; font-size: 1.7rem; }
+  h2 { margin: 36px 0 12px; font-size: 1.15rem; color: var(--muted); }
+
+  .notice { background: #1e1a10; border: 1px solid #4a3d15; color: #f5d68b; border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+  label { display: flex; flex-direction: column; gap: 6px; font-size: .9rem; color: var(--muted); }
+  textarea, select, input[type=number] {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 12px; font: inherit;
+  }
+  textarea { resize: vertical; }
+  textarea:focus, select:focus, input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+
+  button, .button {
+    background: #262b36; color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 16px; font: inherit; cursor: pointer; text-decoration: none; text-align: center;
+  }
+  button:hover:not(:disabled), .button:hover { background: #303644; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .tab { border-radius: 999px; }
+  .tab.active { background: var(--accent); border-color: var(--accent); font-weight: 600; }
+  .primary { background: var(--accent); border-color: var(--accent); font-weight: 600; }
+  .primary:hover:not(:disabled) { background: var(--accent-hover); }
+  .danger:hover { background: var(--danger) !important; }
+
+  .error { color: var(--danger); margin: 0; white-space: pre-wrap; }
+  .hidden { display: none !important; }
+
+  .input-image { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  .dropzone {
+    position: relative; width: 200px; height: 200px; border-radius: 10px; border: 2px dashed var(--border);
+    overflow: hidden; display: flex; align-items: center; justify-content: center; text-align: center;
+    color: var(--muted); font-size: .9rem; padding: 10px; cursor: pointer; transition: border-color .15s, background .15s;
+  }
+  .dropzone:hover { border-color: var(--muted); }
+  .dropzone.dragging { border-color: var(--accent); background: rgba(124, 92, 255, .12); }
+  .dropzone img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .input-actions { display: flex; flex-direction: column; gap: 8px; }
+
+  .loading { display: flex; align-items: center; gap: 12px; margin-top: 24px; color: var(--muted); }
+  .spinner { width: 24px; height: 24px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .result { margin-top: 24px; text-align: center; }
+  .result img { max-width: 100%; max-height: 70vh; border-radius: 12px; border: 1px solid var(--border); }
+  .prompt-text { color: var(--muted); }
+  .actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+
+  .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .gallery figure { margin: 0; cursor: pointer; border: 2px solid transparent; border-radius: 10px; overflow: hidden; background: var(--panel); }
+  .gallery figure.active { border-color: var(--accent); }
+  .gallery img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+  .gallery figcaption { font-size: .75rem; color: var(--muted); padding: 6px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  footer { margin-top: 48px; color: var(--muted); font-size: .85rem; text-align: center; }
+  footer a { color: var(--muted); }
+</style>
+</head>
+<body>
+<main class="container">
+  <header>
+    <h1>🎨 ImageGenApp</h1>
+    <!-- TODO: replace pk_YOUR_APP_KEY with your own App Key (pk_...) from enter.pollinations.ai -->
+    <polli-connect app-key="pk_YOUR_APP_KEY" budget="5" expiry="7"></polli-connect>
+  </header>
+
+  <p id="signin-notice" class="notice">
+    Sign in with Pollinations (top right) to start. Images are paid with your own Pollen. This site never sees your password.
+  </p>
+
+  <div class="tabs">
+    <button id="tab-text" class="tab active">✏️ Text → image</button>
+    <button id="tab-edit" class="tab">🖼️ Image → image</button>
+  </div>
+
+  <section class="panel">
+    <div id="edit-input" class="hidden">
+      <label>Input image</label>
+      <div class="input-image">
+        <div id="dropzone" class="dropzone" tabindex="0">
+          <span id="drop-text">📥 Drop an image here<br><small>click to choose, or paste with Ctrl+V</small></span>
+          <img id="input-preview" class="hidden" alt="Input image" />
+        </div>
+        <div class="input-actions">
+          <button id="use-selected" disabled>⤴ Use selected from gallery</button>
+          <button id="clear-input" class="hidden">✕ Clear</button>
+        </div>
+        <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp" class="hidden" />
+      </div>
+    </div>
+
+    <label for="prompt" id="prompt-label">What do you want to see?</label>
+    <textarea id="prompt" rows="3" placeholder="e.g. a cozy cyberpunk street at night, neon lights, rain, cinematic"></textarea>
+
+    <div class="row">
+      <label>Model
+        <select id="model"><option>Loading…</option></select>
+      </label>
+      <label id="size-wrap">Size
+        <select id="size">
+          <option value="1024x1024">Square (1:1)</option>
+          <option value="1024x576">Landscape (16:9)</option>
+          <option value="576x1024">Portrait (9:16)</option>
+        </select>
+      </label>
+      <label>Seed (optional)
+        <input id="seed" type="number" placeholder="random" />
+      </label>
+    </div>
+
+    <button id="run" class="primary" disabled>Generate</button>
+    <p id="error" class="error hidden"></p>
+  </section>
+
+  <div id="loading" class="loading hidden"><div class="spinner"></div><span>Working on it, this can take 5–60 seconds…</span></div>
+
+  <section id="result" class="result hidden">
+    <img id="result-img" alt="" />
+    <p id="result-prompt" class="prompt-text"></p>
+    <div class="actions">
+      <a id="download" class="button" download>⬇ Download</a>
+      <button id="reuse">↺ Reuse prompt</button>
+      <button id="edit-this">🖼️ Edit this image</button>
+      <button id="delete" class="danger">🗑 Remove</button>
+    </div>
+  </section>
+
+  <h2 id="gallery-title" class="hidden">This session</h2>
+  <div id="gallery" class="gallery"></div>
+
+  <footer>
+    Powered by <a href="https://pollinations.ai" target="_blank" rel="noopener">Pollinations</a>.
+    Images stay in this browser tab until you close it, so download the ones you want to keep.
+  </footer>
+</main>
+
+<script>
+(() => {
+  const API = "https://gen.pollinations.ai";
+  const $ = id => document.getElementById(id);
+
+  const state = {
+    mode: "text",            // "text" | "edit"
+    apiKey: null,            // the visitor's own sk_ key from Pollinations Connect
+    models: [],              // [{ name, acceptsImage }]
+    input: null,             // Blob used for image → image
+    gallery: [],             // [{ id, url, blob, prompt }]
+    selected: null,
+    busy: false,
+  };
+
+  // ---------- Sign-in (Pollinations Connect) ----------
+  const connect = document.querySelector("polli-connect");
+  function readKey() {
+    state.apiKey = connect.apiKey || null;
+    $("signin-notice").classList.toggle("hidden", !!state.apiKey);
+    updateRunButton();
+  }
+  customElements.whenDefined("polli-connect").then(readKey);
+  connect.addEventListener("change", readKey);
+
+  // ---------- Models ----------
+  async function loadModels() {
+    try {
+      const res = await fetch(`${API}/image/models`);
+      const data = await res.json();
+      state.models = data.flatMap(m => {
+        if (typeof m === "string") return [{ name: m, acceptsImage: /kontext|gptimage/.test(m) }];
+        const outputs = m.output_modalities || ["image"];
+        if (!outputs.includes("image")) return [];       // skip video-only models
+        const name = m.name || m.id;
+        const acceptsImage = (m.input_modalities || []).includes("image");
+        return name ? [{ name, acceptsImage }] : [];
+      });
+    } catch {
+      state.models = [];
+    }
+    if (state.models.length === 0) {
+      state.models = [{ name: "flux", acceptsImage: false }, { name: "kontext", acceptsImage: true }];
+    }
+    fillModelSelect();
+  }
+
+  function fillModelSelect() {
+    const list = state.mode === "text" ? state.models : state.models.filter(m => m.acceptsImage);
+    const names = list.length ? list.map(m => m.name) : ["kontext"];
+    const preferred = state.mode === "text" ? "flux" : "kontext";
+    $("model").innerHTML = names.map(n => `<option>${escapeHtml(n)}</option>`).join("");
+    $("model").value = names.find(n => n.includes(preferred)) || names[0];
+  }
+
+  // ---------- Tabs ----------
+  function setMode(mode) {
+    state.mode = mode;
+    $("tab-text").classList.toggle("active", mode === "text");
+    $("tab-edit").classList.toggle("active", mode === "edit");
+    $("edit-input").classList.toggle("hidden", mode !== "edit");
+    $("size-wrap").classList.toggle("hidden", mode !== "text");
+    $("prompt-label").textContent = mode === "text" ? "What do you want to see?" : "What should change?";
+    $("prompt").placeholder = mode === "text"
+      ? "e.g. a cozy cyberpunk street at night, neon lights, rain, cinematic"
+      : "e.g. turn this into a watercolor painting / change the background to a beach at sunset";
+    $("run").textContent = mode === "text" ? "Generate" : "Edit image";
+    hideError();
+    fillModelSelect();
+    updateRunButton();
+  }
+  $("tab-text").onclick = () => setMode("text");
+  $("tab-edit").onclick = () => setMode("edit");
+
+  // ---------- Input image: drop, click, paste ----------
+  const dz = $("dropzone");
+  dz.onclick = () => $("file-input").click();
+  dz.onkeydown = e => { if (e.key === "Enter" || e.key === " ") $("file-input").click(); };
+  $("file-input").onchange = e => { if (e.target.files[0]) setInput(e.target.files[0]); e.target.value = ""; };
+  dz.ondragenter = dz.ondragover = e => { e.preventDefault(); dz.classList.add("dragging"); };
+  dz.ondragleave = () => dz.classList.remove("dragging");
+  dz.ondrop = e => {
+    e.preventDefault();
+    dz.classList.remove("dragging");
+    const file = e.dataTransfer.files[0];
+    if (file) setInput(file);
+  };
+  // Stop the browser from opening an image dropped next to the drop zone
+  window.addEventListener("dragover", e => e.preventDefault());
+  window.addEventListener("drop", e => e.preventDefault());
+  window.addEventListener("paste", e => {
+    if (state.mode !== "edit") return;
+    const item = [...e.clipboardData.items].find(i => i.type.startsWith("image/"));
+    if (item) setInput(item.getAsFile());
+  });
+
+  function setInput(blob) {
+    if (!blob.type.startsWith("image/")) return showError("That's not an image. Use a PNG, JPG or WEBP.");
+    if (blob.size > 10 * 1024 * 1024) return showError("That image is too big (max 10 MB).");
+    hideError();
+    state.input = blob;
+    $("input-preview").src = URL.createObjectURL(blob);
+    $("input-preview").classList.remove("hidden");
+    $("drop-text").classList.add("hidden");
+    $("clear-input").classList.remove("hidden");
+    updateRunButton();
+  }
+
+  $("clear-input").onclick = () => {
+    state.input = null;
+    $("input-preview").classList.add("hidden");
+    $("drop-text").classList.remove("hidden");
+    $("clear-input").classList.add("hidden");
+    updateRunButton();
+  };
+  $("use-selected").onclick = () => { if (state.selected) setInput(state.selected.blob); };
+
+  // ---------- Generate / edit ----------
+  $("prompt").oninput = updateRunButton;
+
+  function updateRunButton() {
+    const hasPrompt = $("prompt").value.trim().length > 0;
+    const ready = state.apiKey && hasPrompt && !state.busy && (state.mode === "text" || state.input);
+    $("run").disabled = !ready;
+  }
+
+  $("run").onclick = async () => {
+    const prompt = $("prompt").value.trim();
+    const model = $("model").value;
+    const seedValue = $("seed").value.trim();
+
+    state.busy = true;
+    updateRunButton();
+    hideError();
+    $("loading").classList.remove("hidden");
+    $("result").classList.add("hidden");
+
+    try {
+      const blob = state.mode === "text"
+        ? await textToImage(prompt, model, seedValue)
+        : await imageToImage(prompt, model, seedValue, state.input);
+      addToGallery(blob, state.mode === "text" ? prompt : `[edit] ${prompt}`);
+    } catch (err) {
+      showError(err.message);
+    } finally {
+      state.busy = false;
+      $("loading").classList.add("hidden");
+      updateRunButton();
+      showSelected();
+    }
+  };
+
+  async function textToImage(prompt, model, seed) {
+    const [width, height] = $("size").value.split("x");
+    const params = new URLSearchParams({ model, width, height, seed: seed || String(Math.floor(Math.random() * 2 ** 31)) });
+    const res = await fetch(`${API}/image/${encodeURIComponent(prompt)}?${params}`, {
+      headers: { Authorization: `Bearer ${state.apiKey}` },
+    });
+    await throwIfError(res);
+    const blob = await res.blob();
+    if (!blob.type.startsWith("image/")) throw new Error("The service did not return an image. Try again or pick another model.");
+    return blob;
+  }
+
+  async function imageToImage(prompt, model, seed, input) {
+    const form = new FormData();
+    form.append("image", input, "input." + (input.type.split("/")[1] || "png"));
+    form.append("prompt", prompt);
+    form.append("model", model);
+    form.append("response_format", "b64_json");
+    if (seed) form.append("seed", seed);
+
+    const res = await fetch(`${API}/v1/images/edits`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${state.apiKey}` },
+      body: form,
+    });
+    await throwIfError(res);
+
+    const json = await res.json();
+    const first = json?.data?.[0];
+    if (first?.b64_json) return await (await fetch(`data:image/png;base64,${first.b64_json}`)).blob();
+    if (first?.url) return await (await fetch(first.url)).blob();
+    throw new Error("No image in the response. Try again or pick another model.");
+  }
+
+  async function throwIfError(res) {
+    if (res.ok) return;
+    let body = "";
+    try { body = await res.text(); } catch {}
+    const reasons = {
+      401: "Your sign-in expired. Sign in with Pollinations again.",
+      402: "Your Pollen balance is too low. Top up or complete a quest at enter.pollinations.ai.",
+      403: "Your sign-in doesn't allow this. Sign in again, or pick another model.",
+      422: "Your prompt or image was rejected by the content filter. Please change it.",
+      429: "Too many requests at once. Wait a moment and try again.",
+      503: "This model is busy or unavailable. Try again later or pick another model.",
+    };
+    const reason = reasons[res.status]
+      || (/INSUFFICIENT_BALANCE/.test(body) ? reasons[402] : `Unexpected response (${res.status}).`);
+    throw new Error(reason + (body ? `\nDetails: ${body.slice(0, 200)}` : ""));
+  }
+
+  // ---------- Gallery (this tab only) ----------
+  function addToGallery(blob, prompt) {
+    const item = { id: crypto.randomUUID(), url: URL.createObjectURL(blob), blob, prompt };
+    state.gallery.unshift(item);
+    state.selected = item;
+    renderGallery();
+  }
+
+  function renderGallery() {
+    $("gallery-title").classList.toggle("hidden", state.gallery.length === 0);
+    $("gallery-title").textContent = `This session (${state.gallery.length})`;
+    $("gallery").innerHTML = "";
+    for (const item of state.gallery) {
+      const fig = document.createElement("figure");
+      if (item === state.selected) fig.classList.add("active");
+      fig.innerHTML = `<img src="${item.url}" alt=""><figcaption></figcaption>`;
+      fig.querySelector("img").alt = item.prompt;
+      fig.querySelector("figcaption").textContent = item.prompt;
+      fig.onclick = () => { state.selected = item; renderGallery(); showSelected(); };
+      $("gallery").appendChild(fig);
+    }
+    $("use-selected").disabled = !state.selected;
+  }
+
+  function showSelected() {
+    const item = state.selected;
+    $("result").classList.toggle("hidden", !item || state.busy);
+    if (!item) return;
+    $("result-img").src = item.url;
+    $("result-img").alt = item.prompt;
+    $("result-prompt").textContent = item.prompt;
+    $("download").href = item.url;
+    $("download").download = `imagegenapp-${item.id.slice(0, 8)}.${(item.blob.type.split("/")[1] || "png")}`;
+  }
+
+  $("reuse").onclick = () => {
+    if (!state.selected) return;
+    $("prompt").value = state.selected.prompt.replace(/^\[edit\] /, "");
+    updateRunButton();
+  };
+  $("edit-this").onclick = () => {
+    if (!state.selected) return;
+    setMode("edit");
+    setInput(state.selected.blob);
+    $("prompt").value = "";
+    $("prompt").focus();
+    updateRunButton();
+  };
+  $("delete").onclick = () => {
+    if (!state.selected) return;
+    URL.revokeObjectURL(state.selected.url);
+    state.gallery = state.gallery.filter(i => i !== state.selected);
+    state.selected = state.gallery[0] || null;
+    renderGallery();
+    showSelected();
+  };
+
+  // ---------- Helpers ----------
+  function showError(msg) { $("error").textContent = msg; $("error").classList.remove("hidden"); }
+  function hideError() { $("error").classList.add("hidden"); }
+  function escapeHtml(s) { return s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+  loadModels();
+})();
+</script>
+</body>
+</html>
