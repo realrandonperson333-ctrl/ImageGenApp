@@ -1,0 +1,317 @@
+@page "/"
+@inject ImageGenerationService Generator
+
+<PageTitle>Mijn Image Generator</PageTitle>
+
+<h1>🎨 Mijn Image Generator</h1>
+
+<div class="tabs">
+    <button class="@(mode == Mode.TextToImage ? "tab active" : "tab")" @onclick="() => SetMode(Mode.TextToImage)">✏️ Tekst → beeld</button>
+    <button class="@(mode == Mode.ImageToImage ? "tab active" : "tab")" @onclick="() => SetMode(Mode.ImageToImage)">🖼️ Beeld → beeld</button>
+</div>
+
+<section class="panel">
+    @if (mode == Mode.ImageToImage)
+    {
+        <label>Invoerafbeelding</label>
+        <div class="input-image">
+            <div class="@(dragging ? "dropzone dragging" : "dropzone")"
+                 @ondragenter="() => dragging = true"
+                 @ondragleave="() => dragging = false"
+                 @ondrop="() => dragging = false">
+                @if (inputPreview is not null)
+                {
+                    <img src="@inputPreview" alt="Invoerafbeelding" />
+                }
+                else
+                {
+                    <div class="placeholder">📥 Sleep hier een afbeelding in<br /><small>of klik om te kiezen</small></div>
+                }
+                <!-- Onzichtbaar bestandsveld over het hele vak: slepen én klikken werkt -->
+                <InputFile OnChange="OnFileSelected" accept="image/png,image/jpeg,image/webp" title="Sleep of klik" />
+            </div>
+
+            <div class="input-actions">
+                <label class="button file-button">
+                    📁 Upload afbeelding
+                    <InputFile OnChange="OnFileSelected" accept="image/png,image/jpeg,image/webp" />
+                </label>
+                <button @onclick="UseSelectedFromGallery" disabled="@(selected is null)">
+                    ⤴ Gebruik geselecteerde uit galerij
+                </button>
+                @if (inputPreview is not null)
+                {
+                    <button @onclick="ClearInput">✕ Wissen</button>
+                }
+            </div>
+        </div>
+    }
+
+    <label for="prompt">
+        @(mode == Mode.TextToImage
+            ? "Wat wil je zien? (Engels werkt meestal het best)"
+            : "Wat moet er veranderen? (Engels werkt meestal het best)")
+    </label>
+    <textarea id="prompt" rows="3" @bind="prompt" @bind:event="oninput"
+              placeholder="@(mode == Mode.TextToImage
+                  ? "bijv. a cozy cyberpunk street at night, neon lights, rain, cinematic"
+                  : "bijv. turn this into a watercolor painting / change the background to a beach at sunset")"></textarea>
+
+    <div class="row">
+        @if (mode == Mode.TextToImage)
+        {
+            <label>
+                Dienst
+                <select @bind="provider">
+                    <option value="@ImageProvider.Pollinations">Pollinations</option>
+                    <option value="@ImageProvider.HuggingFace">Hugging Face</option>
+                </select>
+            </label>
+        }
+
+        @if (mode == Mode.ImageToImage || provider == ImageProvider.Pollinations)
+        {
+            <label>
+                Model
+                <select @bind="CurrentModel" disabled="@(CurrentModelList.Count == 0)">
+                    @if (CurrentModelList.Count == 0)
+                    {
+                        <option value="">Laden...</option>
+                    }
+                    @foreach (var m in CurrentModelList)
+                    {
+                        <option value="@m">@m</option>
+                    }
+                </select>
+            </label>
+        }
+
+        @if (mode == Mode.TextToImage)
+        {
+            <label>
+                Formaat
+                <select @bind="size">
+                    <option value="1024x1024">Vierkant (1:1)</option>
+                    <option value="1024x576">Liggend (16:9)</option>
+                    <option value="576x1024">Staand (9:16)</option>
+                </select>
+            </label>
+        }
+
+        <label>
+            Seed (optioneel)
+            <input type="number" @bind="seed" placeholder="willekeurig" />
+        </label>
+    </div>
+
+    <button class="primary" @onclick="RunAsync" disabled="@(!CanRun)">
+        @(busy ? "Bezig..." : mode == Mode.TextToImage ? "Genereer" : "Bewerk afbeelding")
+    </button>
+
+    @if (error is not null)
+    {
+        <p class="error">@error</p>
+    }
+</section>
+
+@if (busy)
+{
+    <div class="loading"><div class="spinner"></div><span>Even geduld, dit kan 5–60 seconden duren...</span></div>
+}
+else if (selected is not null)
+{
+    <section class="result">
+        <img src="@selected.Url" alt="@selected.Prompt" />
+        <p class="prompt-text">@selected.Prompt</p>
+        <div class="actions">
+            <a class="button" href="@selected.Url" download="@selected.FileName">⬇ Download</a>
+            <button @onclick="() => prompt = selected!.Prompt.Replace(EditPrefix, string.Empty)">↺ Prompt hergebruiken</button>
+            <button @onclick="EditSelectedAsync">🖼️ Bewerk deze afbeelding</button>
+            <button class="danger" @onclick="() => Delete(selected!)">🗑 Verwijder</button>
+        </div>
+    </section>
+}
+
+@if (gallery.Count > 0)
+{
+    <h2>Galerij (@gallery.Count)</h2>
+    <div class="gallery">
+        @foreach (var img in gallery)
+        {
+            <figure class="@(img == selected ? "active" : "")" @onclick="() => selected = img">
+                <img src="@img.Url" alt="@img.Prompt" loading="lazy" />
+                <figcaption>@img.Prompt</figcaption>
+            </figure>
+        }
+    </div>
+}
+
+@code {
+    private enum Mode { TextToImage, ImageToImage }
+
+    private const string EditPrefix = "[beeld → beeld] ";
+    private const long MaxUploadBytes = 10 * 1024 * 1024; // 10 MB
+
+    private Mode mode = Mode.TextToImage;
+    private string prompt = "";
+    private ImageProvider provider = ImageProvider.Pollinations;
+    private string size = "1024x1024";
+    private int? seed;
+
+    private List<PollinationsModel> allModels = new();
+    private string? textModel;
+    private string? editModel;
+
+    private byte[]? inputBytes;
+    private string inputContentType = "image/png";
+    private string? inputPreview;
+
+    private bool busy;
+    private bool dragging;
+    private string? error;
+    private GeneratedImage? selected;
+    private List<GeneratedImage> gallery = new();
+
+    private List<string> TextModels => allModels.Select(m => m.Name).ToList();
+
+    private List<string> EditModels
+    {
+        get
+        {
+            var list = allModels.Where(m => m.AcceptsImage).Select(m => m.Name).ToList();
+            return list.Count > 0 ? list : ["kontext"];
+        }
+    }
+
+    private List<string> CurrentModelList => mode == Mode.TextToImage ? TextModels : EditModels;
+
+    private string? CurrentModel
+    {
+        get => mode == Mode.TextToImage ? textModel : editModel;
+        set { if (mode == Mode.TextToImage) textModel = value; else editModel = value; }
+    }
+
+    private bool CanRun =>
+        !busy && !string.IsNullOrWhiteSpace(prompt) &&
+        (mode == Mode.TextToImage || inputBytes is not null);
+
+    protected override async Task OnInitializedAsync()
+    {
+        gallery = Generator.LoadGallery();
+        selected = gallery.FirstOrDefault();
+
+        allModels = await Generator.GetPollinationsModelsAsync();
+        textModel = TextModels.Contains("flux") ? "flux" : TextModels.FirstOrDefault();
+        editModel = EditModels.FirstOrDefault(m => m.Contains("kontext")) ?? EditModels.FirstOrDefault();
+    }
+
+    private void SetMode(Mode newMode)
+    {
+        mode = newMode;
+        error = null;
+    }
+
+    private async Task OnFileSelected(InputFileChangeEventArgs e)
+    {
+        error = null;
+        dragging = false;
+
+        if (!e.File.ContentType.StartsWith("image/"))
+        {
+            error = "Dat is geen afbeelding. Gebruik een PNG, JPG of WEBP.";
+            return;
+        }
+
+        try
+        {
+            var file = e.File;
+            if (file.Size > MaxUploadBytes)
+            {
+                error = "Die afbeelding is te groot (max 10 MB).";
+                return;
+            }
+
+            using var stream = file.OpenReadStream(MaxUploadBytes);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+
+            SetInput(ms.ToArray(), string.IsNullOrEmpty(file.ContentType) ? "image/png" : file.ContentType);
+        }
+        catch (Exception ex)
+        {
+            error = "Uploaden mislukt: " + ex.Message;
+        }
+    }
+
+    private async Task UseSelectedFromGallery()
+    {
+        if (selected is null) return;
+        var (bytes, contentType) = await Generator.ReadGalleryImageAsync(selected);
+        SetInput(bytes, contentType);
+    }
+
+    private async Task EditSelectedAsync()
+    {
+        await UseSelectedFromGallery();
+        prompt = "";
+        SetMode(Mode.ImageToImage);
+    }
+
+    private void SetInput(byte[] bytes, string contentType)
+    {
+        inputBytes = bytes;
+        inputContentType = contentType;
+        inputPreview = $"data:{contentType};base64,{Convert.ToBase64String(bytes)}";
+    }
+
+    private void ClearInput()
+    {
+        inputBytes = null;
+        inputPreview = null;
+    }
+
+    private async Task RunAsync()
+    {
+        busy = true;
+        error = null;
+
+        try
+        {
+            GeneratedImage image;
+
+            if (mode == Mode.TextToImage)
+            {
+                var parts = size.Split('x');
+                image = await Generator.GenerateAsync(
+                    prompt, provider, int.Parse(parts[0]), int.Parse(parts[1]), seed, textModel);
+            }
+            else
+            {
+                image = await Generator.EditImageAsync(
+                    prompt, inputBytes!, inputContentType, editModel ?? "kontext", seed);
+            }
+
+            gallery.Insert(0, image);
+            selected = image;
+        }
+        catch (TaskCanceledException)
+        {
+            error = "Het duurde te lang. Probeer het opnieuw.";
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private void Delete(GeneratedImage image)
+    {
+        Generator.Delete(image);
+        gallery.Remove(image);
+        if (selected == image) selected = gallery.FirstOrDefault();
+    }
+}
